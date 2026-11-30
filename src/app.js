@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const { connectDB, describeDbError } = require('./db');
 
 const authRoutes = require('./routes/auth');
 const orderRoutes = require('./routes/orders');
@@ -25,17 +26,48 @@ function buildCors() {
   });
 }
 
+// Checks settings and connects to MongoDB before any route runs.
+// Never crashes the process: problems become a JSON error, and "/" and "/api/health" explain what is wrong.
+function requireSetup() {
+  return async (req, res, next) => {
+    const diagnostic = req.path === '/' || req.path === '/api/health';
+    const missing = ['MONGODB_URI', 'JWT_SECRET'].filter((k) => !process.env[k]);
+    if (!missing.length && process.env.JWT_SECRET.length < 32) missing.push('JWT_SECRET (must be 32+ characters)');
+    if (missing.length) {
+      console.error(`Server misconfigured. Missing environment variables: ${missing.join(', ')}`);
+      return res.status(500).json({
+        status: 'error',
+        error: 'Server is not configured yet.',
+        ...(diagnostic ? { missing } : {}),
+      });
+    }
+    try {
+      await connectDB();
+      return next();
+    } catch (err) {
+      const hint = describeDbError(err);
+      console.error('Database connection failed:', err.message, '→', hint);
+      return res.status(503).json({
+        status: 'error',
+        error: 'The server cannot reach the database right now. Please try again shortly.',
+        ...(diagnostic ? { database: hint } : {}),
+      });
+    }
+  };
+}
+
 function createApp() {
   const app = express();
 
-  app.set('trust proxy', 1); // needed behind Render / Railway / Heroku for correct rate limiting
+  app.set('trust proxy', 1); // needed behind Vercel / Render for correct rate limiting
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(buildCors());
   app.use(express.json({ limit: '100kb' }));
   app.use((req, res, next) => { req.body = req.body || {}; next(); }); // GET/DELETE requests have no body
+  app.use(requireSetup());
 
-  app.get('/', (req, res) => res.json({ name: 'Sarhang API', status: 'ok' }));
-  app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+  app.get('/', (req, res) => res.json({ name: 'Sarhang API', status: 'ok', database: 'connected' }));
+  app.get('/api/health', (req, res) => res.json({ status: 'ok', database: 'connected' }));
 
   app.use('/api/auth', authRoutes);
   app.use('/api/orders', orderRoutes);
@@ -68,4 +100,8 @@ function createApp() {
   return app;
 }
 
-module.exports = { createApp };
+// The ready-to-use app is the default export, so it works whichever file Vercel picks
+// (api/index.js, src/app.js or src/server.js). createApp is kept for tests.
+const app = createApp();
+module.exports = app;
+module.exports.createApp = createApp;

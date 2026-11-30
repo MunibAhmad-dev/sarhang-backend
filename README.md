@@ -32,9 +32,11 @@ The API runs on `http://localhost:4000`. Check `http://localhost:4000/api/health
 
 1. Push this folder to GitHub (`.env` is git-ignored, so it is not uploaded).
 2. In Vercel: **Add New → Project**, pick the repository. No build settings needed (`vercel.json` routes every request to `api/index.js`).
-3. In **Settings → Environment Variables** add the variables above. Use your **Atlas** connection string for `MONGODB_URI` (Vercel cannot reach `localhost`).
+3. In **Settings → Environment Variables** add the variables above. Paste only the value (not `MONGODB_URI=`). Use your **Atlas** connection string, with the database name before the `?`, e.g. `...mongodb.net:27017/sozan?ssl=true&...` (Vercel cannot reach `localhost`).
 4. In MongoDB Atlas → **Network Access**, allow `0.0.0.0/0` (Vercel has no fixed IP address).
-5. Deploy, then open `https://<your-backend>.vercel.app/api/health`. You should see `{"status":"ok"}`.
+5. Deploy (environment variable changes need a redeploy), then open `https://<your-backend>.vercel.app/api/health`. You should see `{"status":"ok","database":"connected"}`. If not, the response says what is wrong (missing variable, wrong password, blocked by Network Access…).
+
+The admin login always follows `ADMIN_PASSWORD`: change it in Vercel and redeploy to change the admin password.
 6. Put that URL in the frontend's `VITE_BACKEND_URL` (see `sarhang-react/README.md`).
 
 ## Admin dashboard

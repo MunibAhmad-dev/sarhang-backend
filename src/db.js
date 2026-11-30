@@ -12,12 +12,20 @@ async function ensureAdmin() {
     console.warn('ADMIN_EMAIL / ADMIN_PASSWORD not set: no admin account was created.');
     return;
   }
-  const existing = await User.findOne({ email });
+  const existing = await User.findOne({ email }).select('+passwordHash');
   if (existing) {
+    let changed = false;
     if (existing.role !== 'admin') {
       existing.role = 'admin';
-      await existing.save();
+      changed = true;
     }
+    // ADMIN_PASSWORD is the source of truth: changing it on Vercel changes the admin login
+    if (!(await bcrypt.compare(password, existing.passwordHash))) {
+      existing.passwordHash = await bcrypt.hash(password, 12);
+      changed = true;
+      console.log(`Admin password updated from ADMIN_PASSWORD for ${email}.`);
+    }
+    if (changed) await existing.save();
     return;
   }
   await User.create({
@@ -57,4 +65,24 @@ function connectDB() {
   return connecting;
 }
 
-module.exports = { connectDB, ensureAdmin };
+// Turns a MongoDB connection error into a plain-English hint (never includes the password)
+function describeDbError(err) {
+  const uri = process.env.MONGODB_URI || '';
+  const msg = String((err && err.message) || '');
+  if (!uri) return 'MONGODB_URI is not set.';
+  if (/localhost|127\.0\.0\.1/.test(uri)) {
+    return 'MONGODB_URI points to localhost. On Vercel use your MongoDB Atlas connection string.';
+  }
+  if (/bad auth|authentication failed/i.test(msg)) {
+    return 'MongoDB rejected the username or password in MONGODB_URI. Check the user in Atlas → Database Access.';
+  }
+  if (/ENOTFOUND|querySrv|EBADNAME|Invalid scheme|Invalid connection string|MongoParseError/i.test(msg + (err && err.name))) {
+    return 'The MONGODB_URI address looks wrong. Copy it again from Atlas → Connect → Drivers.';
+  }
+  if (/timed out|ETIMEDOUT|ECONNREFUSED|ECONNRESET|whitelist|not allowed|ReplicaSetNoPrimary/i.test(msg)) {
+    return 'Atlas is refusing the connection. In Atlas → Network Access, add 0.0.0.0/0 (Allow access from anywhere), because Vercel has no fixed IP.';
+  }
+  return 'Could not connect to MongoDB. Check MONGODB_URI and Atlas → Network Access.';
+}
+
+module.exports = { connectDB, ensureAdmin, describeDbError };
